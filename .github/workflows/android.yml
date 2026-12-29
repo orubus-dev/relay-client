@@ -18,11 +18,15 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: "21"
 
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+
+      # Android lint's CommentDetector uses java.util.List.removeLast (JDK 21).
+      - name: Use the runner JDK for Flutter and Android lint
+        run: flutter config --jdk-dir="$JAVA_HOME"
 
       # materialize the android/ platform folder from the unified codebase
       - name: Flutter create (idempotent)
