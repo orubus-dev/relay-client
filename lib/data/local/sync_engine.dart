@@ -6,6 +6,7 @@ import 'package:supabase/supabase.dart';
 import '../api/relay_api.dart';
 import '../crypto/e2ee_service.dart';
 import 'local_db.dart';
+import 'sync_values.dart';
 
 /// Cursor-based sync: the device database is the source of truth; the network
 /// only contributes NEW messages (first open pulls history once, after that
@@ -120,23 +121,27 @@ class SyncEngine {
     final rows = await api.fetchMessages(conversationId, limit: fullHistory || !cursor.historyLoaded ? 200 : 60);
 
     final fresh = <Map<String, Object?>>[];
-    String? newestAt = cursor.lastSyncedAt;
+    final since = syncInstant(cursor.lastSyncedAt);
+    DateTime? newestAt = since;
     for (final r in rows) {
       // server JSON is parsed defensively — a single malformed row (null or
       // non-String column) must never throw out of the sync loop and kill
       // the chat; toString() never throws on a non-null dynamic
-      final createdAt = r['created_at']?.toString() ?? '';
-      if (!fullHistory && cursor.lastSyncedAt != null && createdAt.compareTo(cursor.lastSyncedAt!) <= 0) {
+      final createdAt = syncText(r['created_at']);
+      final instant = syncInstant(createdAt);
+      final messageId = syncText(r['id']);
+      if (instant == null || messageId == null || messageId.isEmpty) continue;
+      if (!fullHistory && since != null && !instant.isAfter(since)) {
         continue; // already stored — only NEW messages cross the wire
       }
       final senderId = r['sender_id']?.toString() ?? '';
       final type = r['message_type']?.toString() ?? 'text';
       final rawContent = r['content']?.toString() ?? '';
       String content = rawContent;
-      String? mediaUrl = r['media_url'] as String?;
+      String? mediaUrl = syncText(r['media_url']);
       String? mediaKey;
       String? mime;
-      String? fileName = r['file_name'] as String?;
+      String? fileName = syncText(r['file_name']);
       String? replyToId;
       String? replyToName;
       String? replyToContent;
@@ -193,7 +198,7 @@ class SyncEngine {
           // Session-reset protocol with a dead-letter memo: a message that can
           // never decrypt triggers a reset AT MOST ONCE — re-firing on every
           // sync would delete the just-converged session endlessly.
-          final mid = (r['id'] ?? '') as String;
+          final mid = messageId;
           if (mid.isNotEmpty && !_deadMemo.contains(mid)) {
             _deadMemo.add(mid);
             final cooldownKey = '$conversationId:$senderId';
@@ -233,12 +238,12 @@ class SyncEngine {
         'is_deleted': r['is_deleted'] ?? false,
         'created_at': createdAt,
       });
-      if (newestAt == null || createdAt.compareTo(newestAt) > 0) newestAt = createdAt;
+      if (newestAt == null || instant.isAfter(newestAt)) newestAt = instant;
     }
 
     var inserted = 0;
     if (fresh.isNotEmpty) inserted = db.insertMessages(fresh);
-    db.saveCursor(conversationId, lastSyncedAt: newestAt ?? DateTime.now().toUtc().toIso8601String(), historyLoaded: true);
+    db.saveCursor(conversationId, lastSyncedAt: newestAt?.toIso8601String(), historyLoaded: true);
     return inserted;
   }
 
