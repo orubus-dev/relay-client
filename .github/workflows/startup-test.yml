@@ -1,0 +1,49 @@
+name: Android startup test
+on:
+  push:
+    branches: [codex/android-startup-20270102]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - run: flutter config --jdk-dir="$JAVA_HOME"
+      - run: flutter create . --platforms android --org app.orubus --project-name relay_client
+      - run: |
+          bash scripts/patch_android.sh
+          dart run flutter_launcher_icons
+          dart run flutter_native_splash:create
+          sed -i 's/applicationId = "app.orubus.relay"/applicationId = "app.orubus.relay.startuptest"/' android/app/build.gradle.kts
+          grep -q 'applicationId = "app.orubus.relay.startuptest"' android/app/build.gradle.kts
+          file="$HOME/.pub-cache/hosted/pub.dev/flutter_inappwebview_android-1.1.3/android/build.gradle"
+          if [ -f "$file" ]; then sed -i 's/proguard-android.txt/proguard-android-optimize.txt/' "$file"; fi
+      - run: flutter test --dart-define=RELAY_SUPABASE_URL=https://example.invalid
+      - name: Compile isolated APK
+        if: success() || failure()
+        env:
+          URL: ${{ secrets.RELAY_SUPABASE_URL }}
+          ANON: ${{ secrets.RELAY_SUPABASE_ANON_KEY }}
+        run: flutter build apk --release --target-platform android-arm64 --dart-define=RELAY_SUPABASE_URL="$URL" --dart-define=RELAY_SUPABASE_ANON_KEY="$ANON"
+      - name: Verify launcher in APK
+        run: |
+          apk=build/app/outputs/flutter-apk/app-release.apk
+          apkanalyzer manifest application-id "$apk" | grep -Fx app.orubus.relay.startuptest
+          apkanalyzer dex code --class app.orubus.relay.MainActivity "$apk" > activity.txt
+          grep -q MainActivity activity.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: relay-startup
+          path: build/app/outputs/flutter-apk/app-release.apk
+          retention-days: 1

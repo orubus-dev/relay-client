@@ -17,6 +17,8 @@ sed -i.bak -E "s|namespace = \"[^\"]+\"|namespace = \"$APP_ID\"|g; s|namespace '
 sed -i.bak -E "s|applicationId = \"[^\"]+\"|applicationId = \"$APP_ID\"|g; s|applicationId \"[^\"]+\"|applicationId \"$APP_ID\"|g" "$GRADLE_FILE"
 rm -f "$GRADLE_FILE.bak"
 
+python3 "$(dirname "$0")/align_activity.py" "$APP_ID"
+
 # --- launcher label: the app drawer must say "Relay", not the flutter
 #     create project name ("relay_client") ---
 # Drop the forced NDK requirement — no externalNativeBuild/jni code exists;
